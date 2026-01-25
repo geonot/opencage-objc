@@ -11,7 +11,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Setup Xcode
       run: sudo xcode-select -switch /Applications/Xcode.app/Contents/Developer
@@ -64,7 +64,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       with:
         fetch-depth: 0
         
@@ -117,10 +117,10 @@ jobs:
     
     steps:
     - name: Checkout Current Branch
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Checkout Base Branch
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       with:
         ref: ${{ github.event.pull_request.base.sha }}
         path: base
@@ -170,7 +170,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       with:
         fetch-depth: 0
         

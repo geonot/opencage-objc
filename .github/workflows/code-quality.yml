@@ -13,7 +13,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Setup Xcode
       run: sudo xcode-select -switch /Applications/Xcode.app/Contents/Developer
@@ -48,7 +48,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Setup Xcode
       run: sudo xcode-select -switch /Applications/Xcode.app/Contents/Developer
@@ -82,7 +82,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Install clang-format
       run: brew install clang-format
@@ -130,7 +130,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Check Header Documentation
       run: |
@@ -188,7 +188,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Check for Security Issues
       run: |
@@ -226,7 +226,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Build with Optimization
       run: |
@@ -251,7 +251,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Audit Podspec Dependencies
       run: |

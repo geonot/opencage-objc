@@ -18,7 +18,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
@@ -79,7 +79,7 @@ jobs:
 
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Select Xcode Version
       run: sudo xcode-select -switch /Applications/Xcode.app/Contents/Developer
@@ -206,7 +206,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Setup Ruby & CocoaPods  
       uses: ruby/setup-ruby@v1
@@ -280,7 +280,7 @@ jobs:
     
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       
     - name: Setup Ruby & CocoaPods
       uses: ruby/setup-ruby@v1
