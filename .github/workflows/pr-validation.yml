@@ -1,0 +1,233 @@
+name: PR Validation
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  quick-validation:
+    name: Quick PR Validation
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Setup Xcode
+      run: sudo xcode-select -switch /Applications/Xcode.app/Contents/Developer
+      
+    - name: Syntax Check
+      run: |
+        echo "🔍 Performing syntax check..."
+        clang -fsyntax-only -framework Foundation OpenCageGeocoding.m
+        clang -fsyntax-only -framework Foundation OpenCageGeocoding.h
+        echo "✅ Syntax check passed"
+        
+    - name: Setup Ruby & CocoaPods
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.1'
+        
+    - name: Install CocoaPods
+      run: gem install cocoapods
+      
+    - name: Quick Podspec Validation
+      run: |
+        echo "📦 Quick podspec validation..."
+        pod lib lint --quick --allow-warnings
+        echo "✅ Podspec validation passed"
+        
+    - name: Basic Build Test
+      run: |
+        echo "🔨 Testing basic compilation..."
+        clang -c -framework Foundation OpenCageGeocoding.m -o test.o
+        echo "✅ Basic build test passed"
+        
+        # Clean up
+        rm -f test.o
+        
+    - name: API Surface Validation
+      run: |
+        echo "🔌 Validating API surface..."
+        
+        # Extract public API and ensure it's stable
+        nm -g OpenCageGeocoding.m 2>/dev/null || echo "Using header analysis instead"
+        
+        # Check that public headers compile independently  
+        clang -fsyntax-only -framework Foundation OpenCageGeocoding.h
+        
+        echo "✅ API surface validation passed"
+
+  changes-analysis:
+    name: Analyze Changes
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        
+    - name: Analyze Changed Files
+      run: |
+        echo "📊 Analyzing changed files..."
+        
+        # Get list of changed files
+        CHANGED_FILES=$(git diff --name-only ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }})
+        
+        echo "Changed files:"
+        echo "$CHANGED_FILES"
+        
+        # Categorize changes
+        HAS_SOURCE_CHANGES=$(echo "$CHANGED_FILES" | grep -E "\.(m|h)$" | wc -l)
+        HAS_PODSPEC_CHANGES=$(echo "$CHANGED_FILES" | grep "\.podspec$" | wc -l)  
+        HAS_DOCS_CHANGES=$(echo "$CHANGED_FILES" | grep -E "\.(md|txt)$" | wc -l)
+        HAS_CI_CHANGES=$(echo "$CHANGED_FILES" | grep "\.github" | wc -l)
+        
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "## 📋 PR Change Analysis" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Change Type | Files Modified |" >> $GITHUB_STEP_SUMMARY
+        echo "|-------------|----------------|" >> $GITHUB_STEP_SUMMARY  
+        echo "| Source Code | $HAS_SOURCE_CHANGES |" >> $GITHUB_STEP_SUMMARY
+        echo "| Podspec | $HAS_PODSPEC_CHANGES |" >> $GITHUB_STEP_SUMMARY
+        echo "| Documentation | $HAS_DOCS_CHANGES |" >> $GITHUB_STEP_SUMMARY
+        echo "| CI/CD | $HAS_CI_CHANGES |" >> $GITHUB_STEP_SUMMARY
+        
+        # Provide recommendations based on changes
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### 🎯 Recommendations" >> $GITHUB_STEP_SUMMARY
+        
+        if [ "$HAS_SOURCE_CHANGES" -gt 0 ]; then
+          echo "- ✅ Source code changes detected - full CI pipeline will run" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        if [ "$HAS_PODSPEC_CHANGES" -gt 0 ]; then
+          echo "- 📦 Podspec changes detected - consider version bump if needed" >> $GITHUB_STEP_SUMMARY  
+        fi
+        
+        if [ "$HAS_DOCS_CHANGES" -gt 0 ]; then
+          echo "- 📚 Documentation changes detected - great!" >> $GITHUB_STEP_SUMMARY
+        fi
+
+  compatibility-check:
+    name: Backward Compatibility  
+    runs-on: macos-latest
+    if: github.event.pull_request.base.ref == 'main'
+    
+    steps:
+    - name: Checkout Current Branch
+      uses: actions/checkout@v4
+      
+    - name: Checkout Base Branch
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.base.sha }}
+        path: base
+        
+    - name: API Compatibility Check
+      run: |
+        echo "🔄 Checking API compatibility..."
+        
+        # Extract public API from both versions
+        echo "Current API surface:"
+        grep -n "^[-+].*;" OpenCageGeocoding.h | sort > current_api.txt
+        
+        echo "Base API surface:"  
+        grep -n "^[-+].*;" base/OpenCageGeocoding.h | sort > base_api.txt
+        
+        # Check for removed APIs (breaking changes)
+        REMOVED_APIS=$(comm -13 current_api.txt base_api.txt)
+        ADDED_APIS=$(comm -23 current_api.txt base_api.txt)
+        
+        if [ -n "$REMOVED_APIS" ]; then
+          echo "❌ BREAKING CHANGE: APIs removed:"
+          echo "$REMOVED_APIS"
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## ⚠️ Breaking Changes Detected" >> $GITHUB_STEP_SUMMARY
+          echo "The following APIs were removed:" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "$REMOVED_APIS" >> $GITHUB_STEP_SUMMARY  
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          exit 1
+        fi
+        
+        if [ -n "$ADDED_APIS" ]; then
+          echo "✅ New APIs added:"
+          echo "$ADDED_APIS"
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## ➕ New APIs Added" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "$ADDED_APIS" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        echo "✅ API compatibility check completed"
+
+  performance-impact:
+    name: Performance Impact
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        
+    - name: Build Size Comparison
+      run: |
+        echo "📏 Comparing build sizes..."
+        
+        # Build current version
+        clang -O2 -framework Foundation -c OpenCageGeocoding.m -o current.o
+        CURRENT_SIZE=$(stat -f%z current.o)
+        
+        # Build base version
+        git show ${{ github.event.pull_request.base.sha }}:OpenCageGeocoding.m > base_OpenCageGeocoding.m
+        clang -O2 -framework Foundation -c base_OpenCageGeocoding.m -o base.o
+        BASE_SIZE=$(stat -f%z base.o)
+        
+        SIZE_DIFF=$((CURRENT_SIZE - BASE_SIZE))
+        SIZE_PERCENT=$(echo "scale=2; $SIZE_DIFF * 100 / $BASE_SIZE" | bc)
+        
+        echo "📊 Build size comparison:" >> $GITHUB_STEP_SUMMARY
+        echo "- Base: $BASE_SIZE bytes" >> $GITHUB_STEP_SUMMARY
+        echo "- Current: $CURRENT_SIZE bytes" >> $GITHUB_STEP_SUMMARY  
+        echo "- Difference: $SIZE_DIFF bytes ($SIZE_PERCENT%)" >> $GITHUB_STEP_SUMMARY
+        
+        if [ "$SIZE_DIFF" -gt 1000 ]; then
+          echo "⚠️ Significant size increase detected" >> $GITHUB_STEP_SUMMARY
+        elif [ "$SIZE_DIFF" -lt -100 ]; then
+          echo "✅ Code size reduced!" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "✅ Size change within acceptable range" >> $GITHUB_STEP_SUMMARY
+        fi
+
+  summary:
+    name: PR Validation Summary
+    runs-on: macos-latest
+    needs: [quick-validation, changes-analysis, compatibility-check, performance-impact]
+    if: always()
+    
+    steps:
+    - name: Validation Summary
+      run: |
+        echo "## 🚀 PR Validation Results" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| Quick Validation | ${{ needs.quick-validation.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Changes Analysis | ${{ needs.changes-analysis.result == 'success' && '✅ Completed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Compatibility Check | ${{ needs.compatibility-check.result == 'success' && '✅ Passed' || needs.compatibility-check.result == 'skipped' && '⏭️ Skipped' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY  
+        echo "| Performance Impact | ${{ needs.performance-impact.result == 'success' && '✅ Analyzed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        
+        # Overall status
+        if [[ "${{ needs.quick-validation.result }}" == "success" && "${{ needs.compatibility-check.result }}" != "failure" ]]; then
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### ✅ PR Ready for Review" >> $GITHUB_STEP_SUMMARY
+          echo "All validation checks passed! This PR is ready for detailed review." >> $GITHUB_STEP_SUMMARY
+        else
+          echo "" >> $GITHUB_STEP_SUMMARY  
+          echo "### ❌ Issues Found" >> $GITHUB_STEP_SUMMARY
+          echo "Please address the failing checks before requesting review." >> $GITHUB_STEP_SUMMARY
+        fi

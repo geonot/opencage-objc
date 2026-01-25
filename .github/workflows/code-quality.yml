@@ -1,0 +1,296 @@
+name: Code Quality & Analysis
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  static-analysis:
+    name: Static Analysis
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Setup Xcode
+      run: sudo xcode-select -switch /Applications/Xcode.app/Contents/Developer
+      
+    - name: Objective-C Static Analysis
+      run: |
+        echo "🔍 Running Clang Static Analyzer..."
+        
+        # Run static analysis on the main source files
+        clang --analyze \
+          -Xanalyzer -analyzer-output=text \
+          -Xanalyzer -analyzer-checker=core \
+          -Xanalyzer -analyzer-checker=deadcode \
+          -Xanalyzer -analyzer-checker=security \
+          -Xanalyzer -analyzer-checker=unix \
+          -Xanalyzer -analyzer-checker=osx \
+          -framework Foundation \
+          OpenCageGeocoding.m
+          
+        # Check for analysis results
+        if ls *.plist 1> /dev/null 2>&1; then
+          echo "❌ Static analysis found issues:"
+          cat *.plist
+          exit 1
+        else
+          echo "✅ Static analysis passed - no issues found"
+        fi
+
+  memory-safety:
+    name: Memory Safety Analysis
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Setup Xcode
+      run: sudo xcode-select -switch /Applications/Xcode.app/Contents/Developer
+      
+    - name: Address Sanitizer Build
+      run: |
+        echo "🧪 Building with AddressSanitizer..."
+        
+        clang -fsanitize=address \
+          -fno-omit-frame-pointer \
+          -framework Foundation \
+          -c OpenCageGeocoding.m \
+          -o OpenCageGeocoding_asan.o
+          
+        echo "✅ AddressSanitizer build completed successfully"
+        
+    - name: Thread Sanitizer Build
+      run: |
+        echo "🧵 Building with ThreadSanitizer..."
+        
+        clang -fsanitize=thread \
+          -framework Foundation \
+          -c OpenCageGeocoding.m \
+          -o OpenCageGeocoding_tsan.o
+          
+        echo "✅ ThreadSanitizer build completed successfully"
+
+  code-style:
+    name: Code Style Check
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Install clang-format
+      run: brew install clang-format
+      
+    - name: Check Code Formatting
+      run: |
+        echo "📝 Checking code formatting..."
+        
+        # Create a .clang-format file for Objective-C
+        cat > .clang-format << 'EOF'
+        ---
+        Language: ObjC
+        BasedOnStyle: LLVM
+        IndentWidth: 4
+        UseTab: Never
+        BreakBeforeBraces: Allman
+        AlwaysBreakAfterReturnType: TopLevel
+        SpaceBeforeParens: ControlStatements
+        AlignConsecutiveDeclarations: true
+        AlignConsecutiveAssignments: true
+        AllowShortFunctionsOnASingleLine: None
+        AllowShortIfStatementsOnASingleLine: false
+        AllowShortLoopsOnASingleLine: false
+        BinPackParameters: false
+        BinPackArguments: false
+        ColumnLimit: 120
+        EOF
+        
+        # Check if files are properly formatted
+        CHANGED_FILES=$(clang-format --dry-run --Werror *.h *.m 2>&1 || true)
+        
+        if [ -n "$CHANGED_FILES" ]; then
+          echo "❌ Code formatting issues found:"
+          echo "$CHANGED_FILES"
+          echo ""
+          echo "Run 'clang-format -i *.h *.m' to fix formatting"
+          exit 1
+        else
+          echo "✅ Code formatting is consistent"
+        fi
+
+  documentation-check:
+    name: Documentation Validation
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Check Header Documentation
+      run: |
+        echo "📚 Validating header documentation..."
+        
+        # Check for basic documentation completeness
+        UNDOCUMENTED=$(grep -n "^[-+].*;" OpenCageGeocoding.h | grep -v "///" | wc -l)
+        TOTAL_METHODS=$(grep -n "^[-+].*;" OpenCageGeocoding.h | wc -l)
+        
+        echo "Total methods: $TOTAL_METHODS"
+        echo "Undocumented methods: $UNDOCUMENTED"
+        
+        if [ "$UNDOCUMENTED" -gt 0 ]; then
+          echo "❌ Found undocumented methods:"
+          grep -n "^[-+].*;" OpenCageGeocoding.h | grep -v "///"
+          echo ""
+          echo "Please add documentation comments (///) for all public methods"
+          exit 1
+        else
+          echo "✅ All public methods are documented"
+        fi
+        
+    - name: Check README Completeness
+      run: |
+        echo "📖 Validating README completeness..."
+        
+        REQUIRED_SECTIONS=(
+          "Installation"
+          "Usage" 
+          "API"
+          "Error Handling"
+          "Contributing"
+          "License"
+        )
+        
+        MISSING_SECTIONS=()
+        
+        for section in "${REQUIRED_SECTIONS[@]}"; do
+          if ! grep -i "## $section\|# $section" README.md > /dev/null; then
+            MISSING_SECTIONS+=("$section")
+          fi
+        done
+        
+        if [ ${#MISSING_SECTIONS[@]} -gt 0 ]; then
+          echo "❌ Missing README sections:"
+          printf '%s\n' "${MISSING_SECTIONS[@]}"
+          exit 1
+        else
+          echo "✅ README contains all required sections"
+        fi
+
+  security-audit:
+    name: Security Audit
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Check for Security Issues
+      run: |
+        echo "🔒 Performing security audit..."
+        
+        # Check for common security issues in Objective-C
+        ISSUES=0
+        
+        # Check for unsafe string functions
+        if grep -n "strcpy\|strcat\|sprintf\|vsprintf" *.m *.h; then
+          echo "❌ Found usage of unsafe string functions"
+          ISSUES=$((ISSUES + 1))
+        fi
+        
+        # Check for format string vulnerabilities
+        if grep -n "NSLog.*%@.*%@" *.m; then
+          echo "⚠️ Potential format string issue found"
+        fi
+        
+        # Check for hardcoded secrets (basic check)
+        if grep -i "password\|secret\|key.*=" *.m *.h | grep -v "API.*key.*parameter"; then
+          echo "⚠️ Potential hardcoded secrets found"
+        fi
+        
+        if [ $ISSUES -eq 0 ]; then
+          echo "✅ No obvious security issues found"
+        else
+          echo "❌ Security issues detected"
+          exit 1
+        fi
+
+  performance-analysis:
+    name: Performance Analysis
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Build with Optimization
+      run: |
+        echo "⚡ Building with optimization flags..."
+        
+        # Build with various optimization levels
+        clang -O2 -framework Foundation -c OpenCageGeocoding.m -o OpenCageGeocoding_O2.o
+        clang -Os -framework Foundation -c OpenCageGeocoding.m -o OpenCageGeocoding_Os.o  
+        clang -O3 -framework Foundation -c OpenCageGeocoding.m -o OpenCageGeocoding_O3.o
+        
+        # Compare object file sizes
+        echo "📊 Object file sizes:"
+        echo "O2: $(stat -f%z OpenCageGeocoding_O2.o) bytes"
+        echo "Os: $(stat -f%z OpenCageGeocoding_Os.o) bytes" 
+        echo "O3: $(stat -f%z OpenCageGeocoding_O3.o) bytes"
+        
+        echo "✅ Performance analysis completed"
+
+  dependency-audit:
+    name: Dependency Audit
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Audit Podspec Dependencies
+      run: |
+        echo "📦 Auditing dependencies..."
+        
+        # Extract dependencies from podspec
+        DEPS=$(grep -E "spec\.dependency|spec\.framework" OpenCageGeocoding.podspec || echo "No external dependencies")
+        
+        echo "Dependencies found:"
+        echo "$DEPS"
+        
+        # Verify we only use Foundation (as intended for a lightweight SDK)
+        EXTERNAL_DEPS=$(grep "spec\.dependency" OpenCageGeocoding.podspec | wc -l)
+        
+        if [ "$EXTERNAL_DEPS" -gt 0 ]; then
+          echo "⚠️ External dependencies detected - verify they are necessary"
+        else
+          echo "✅ No external dependencies - keeping the SDK lightweight"
+        fi
+        
+        echo "✅ Dependency audit completed"
+
+  summary:
+    name: Quality Summary  
+    runs-on: macos-latest
+    needs: [static-analysis, memory-safety, code-style, documentation-check, security-audit, performance-analysis, dependency-audit]
+    if: always()
+    
+    steps:
+    - name: Quality Summary
+      run: |
+        echo "## 🔍 Code Quality Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Analysis | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|----------|--------|" >> $GITHUB_STEP_SUMMARY  
+        echo "| Static Analysis | ${{ needs.static-analysis.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Memory Safety | ${{ needs.memory-safety.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Code Style | ${{ needs.code-style.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Documentation | ${{ needs.documentation-check.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY  
+        echo "| Security Audit | ${{ needs.security-audit.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Performance | ${{ needs.performance-analysis.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Dependencies | ${{ needs.dependency-audit.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY

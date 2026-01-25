@@ -1,0 +1,327 @@
+name: macOS Build & Test
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  release:
+    types: [ published ]
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+
+jobs:
+  lint:
+    name: CocoaPods Lint
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Setup Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.1'
+        bundler-cache: true
+        
+    - name: Install CocoaPods
+      run: gem install cocoapods
+      
+    - name: Lint Podspec
+      run: |
+        echo "🔍 Linting OpenCageGeocoding.podspec..."
+        pod lib lint --allow-warnings --verbose
+
+  build-matrix:
+    name: Build & Test
+    runs-on: macos-latest
+    needs: lint
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # iOS Builds
+          - destination: "platform=iOS Simulator,name=iPhone 15,OS=latest"
+            sdk: iphonesimulator
+            scheme: OpenCageGeocoding-iOS
+            platform: iOS
+            
+          - destination: "platform=iOS Simulator,name=iPhone SE (3rd generation),OS=latest"
+            sdk: iphonesimulator  
+            scheme: OpenCageGeocoding-iOS
+            platform: iOS
+            
+          # macOS Builds
+          - destination: "platform=macOS,arch=x86_64"
+            sdk: macosx
+            scheme: OpenCageGeocoding-macOS
+            platform: macOS
+            
+          - destination: "platform=macOS,arch=arm64"
+            sdk: macosx
+            scheme: OpenCageGeocoding-macOS
+            platform: macOS
+            
+          # tvOS Builds
+          - destination: "platform=tvOS Simulator,name=Apple TV,OS=latest"
+            sdk: appletvsimulator
+            scheme: OpenCageGeocoding-tvOS
+            platform: tvOS
+            
+          # watchOS Builds  
+          - destination: "platform=watchOS Simulator,name=Apple Watch Series 9 (45mm),OS=latest"
+            sdk: watchsimulator
+            scheme: OpenCageGeocoding-watchOS
+            platform: watchOS
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Select Xcode Version
+      run: sudo xcode-select -switch /Applications/Xcode.app/Contents/Developer
+      
+    - name: Show Xcode Version
+      run: |
+        xcodebuild -version
+        xcrun --show-sdk-version --sdk ${{ matrix.sdk }}
+        
+    - name: Setup Ruby & CocoaPods
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.1'
+        bundler-cache: true
+        
+    - name: Install CocoaPods
+      run: gem install cocoapods
+      
+    - name: Cache CocoaPods
+      uses: actions/cache@v4
+      with:
+        path: Pods
+        key: ${{ runner.os }}-pods-${{ hashFiles('**/Podfile.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-pods-
+          
+    - name: Create Test Project
+      run: |
+        echo "📱 Creating test project for ${{ matrix.platform }}..."
+        
+        # Create a minimal iOS test project
+        mkdir -p TestProject
+        cd TestProject
+        
+        # Create Podfile
+        cat > Podfile << EOF
+        platform :ios, '11.0'
+        use_frameworks!
+        
+        target 'TestApp' do
+          pod 'OpenCageGeocoding', :path => '..'
+        end
+        
+        target 'TestApp-macOS' do
+          platform :osx, '10.13'
+          pod 'OpenCageGeocoding', :path => '..'
+        end
+        
+        target 'TestApp-tvOS' do  
+          platform :tvos, '11.0'
+          pod 'OpenCageGeocoding', :path => '..'
+        end
+        
+        target 'TestApp-watchOS' do
+          platform :watchos, '4.0' 
+          pod 'OpenCageGeocoding', :path => '..'
+        end
+        EOF
+        
+        # Install pods to validate build
+        pod install --verbose
+        
+    - name: Build Framework (${{ matrix.platform }})
+      run: |
+        cd TestProject
+        
+        echo "🔨 Building for ${{ matrix.platform }} with destination: ${{ matrix.destination }}"
+        
+        # Determine the correct workspace and scheme based on platform
+        case "${{ matrix.platform }}" in
+          "iOS")
+            SCHEME="TestApp"
+            ;;
+          "macOS") 
+            SCHEME="TestApp-macOS"
+            ;;
+          "tvOS")
+            SCHEME="TestApp-tvOS"
+            ;;
+          "watchOS")
+            SCHEME="TestApp-watchOS"
+            ;;
+        esac
+        
+        # Build the project
+        set -o pipefail && xcodebuild \
+          -workspace TestProject.xcworkspace \
+          -scheme "$SCHEME" \
+          -destination "${{ matrix.destination }}" \
+          -configuration Release \
+          ONLY_ACTIVE_ARCH=NO \
+          CODE_SIGN_IDENTITY="" \
+          CODE_SIGNING_REQUIRED=NO \
+          build | xcpretty
+          
+    - name: Run Unit Tests (${{ matrix.platform }})
+      if: matrix.platform == 'iOS' || matrix.platform == 'macOS'
+      run: |
+        cd TestProject
+        
+        case "${{ matrix.platform }}" in
+          "iOS")
+            SCHEME="TestApp"
+            ;;
+          "macOS") 
+            SCHEME="TestApp-macOS"
+            ;;
+        esac
+        
+        echo "🧪 Running tests for ${{ matrix.platform }}..."
+        
+        set -o pipefail && xcodebuild test \
+          -workspace TestProject.xcworkspace \
+          -scheme "$SCHEME" \
+          -destination "${{ matrix.destination }}" \
+          -configuration Debug \
+          CODE_SIGN_IDENTITY="" \
+          CODE_SIGNING_REQUIRED=NO | xcpretty
+
+  integration-test:
+    name: Integration Tests
+    runs-on: macos-latest
+    needs: build-matrix
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Setup Ruby & CocoaPods  
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.1'
+        bundler-cache: true
+        
+    - name: Install CocoaPods
+      run: gem install cocoapods
+      
+    - name: Create Integration Test Project
+      run: |
+        echo "🔬 Creating integration test project..."
+        
+        mkdir -p IntegrationTest
+        cd IntegrationTest
+        
+        # Create a more comprehensive test project
+        cat > Podfile << EOF
+        platform :ios, '11.0'
+        use_frameworks!
+        
+        target 'IntegrationTest' do
+          pod 'OpenCageGeocoding', :path => '..'
+        end
+        EOF
+        
+        pod install
+        
+        # Create a basic integration test
+        mkdir -p IntegrationTest
+        cat > IntegrationTest/main.m << 'EOF'
+        #import <Foundation/Foundation.h>
+        #import <OpenCageGeocoding/OpenCageGeocoding.h>
+        
+        int main(int argc, const char * argv[]) {
+            @autoreleasepool {
+                NSLog(@"🚀 OpenCage Objective-C SDK Integration Test");
+                
+                // Test SDK instantiation
+                OpenCageGeocoding *geocoder = [[OpenCageGeocoding alloc] initWithAPIKey:@"test-key"];
+                
+                if (geocoder) {
+                    NSLog(@"✅ SDK instantiated successfully");
+                } else {
+                    NSLog(@"❌ Failed to instantiate SDK");
+                    return 1;
+                }
+                
+                NSLog(@"✅ Integration test passed");
+                return 0;
+            }
+        }
+        EOF
+        
+        # Compile and run the integration test
+        cd ..
+        clang -framework Foundation \
+              -I TestProject/Pods/Headers/Public/OpenCageGeocoding \
+              -o integration_test \
+              IntegrationTest/main.m \
+              OpenCageGeocoding.m
+              
+        ./integration_test
+
+  publish-validation:
+    name: Publish Validation
+    runs-on: macos-latest  
+    needs: [build-matrix, integration-test]
+    if: github.event_name == 'release'
+    
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      
+    - name: Setup Ruby & CocoaPods
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.1'
+        bundler-cache: true
+        
+    - name: Install CocoaPods
+      run: gem install cocoapods
+      
+    - name: Validate Pod for Publishing
+      run: |
+        echo "📦 Validating podspec for publishing..."
+        pod spec lint --allow-warnings --verbose
+        
+    - name: Publish to CocoaPods (Dry Run)
+      run: |
+        echo "🚀 Performing dry run publish..."
+        # Note: Actual publishing would require COCOAPODS_TRUNK_TOKEN
+        # pod trunk push OpenCageGeocoding.podspec --allow-warnings
+        echo "✅ Ready for publishing (dry run completed)"
+
+  summary:
+    name: Build Summary
+    runs-on: macos-latest
+    needs: [lint, build-matrix, integration-test]
+    if: always()
+    
+    steps:
+    - name: Build Summary
+      run: |
+        echo "## 📋 macOS Build Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY  
+        echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| CocoaPods Lint | ${{ needs.lint.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Multi-Platform Build | ${{ needs.build-matrix.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY  
+        echo "| Integration Tests | ${{ needs.integration-test.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### Supported Platforms" >> $GITHUB_STEP_SUMMARY
+        echo "- 📱 iOS 11.0+" >> $GITHUB_STEP_SUMMARY
+        echo "- 🖥️ macOS 10.13+" >> $GITHUB_STEP_SUMMARY  
+        echo "- 📺 tvOS 11.0+" >> $GITHUB_STEP_SUMMARY
+        echo "- ⌚ watchOS 4.0+" >> $GITHUB_STEP_SUMMARY
