@@ -99,7 +99,7 @@ jobs:
       run: gem install cocoapods
       
     - name: Cache CocoaPods
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: Pods
         key: ${{ runner.os }}-pods-${{ hashFiles('**/Podfile.lock') }}
